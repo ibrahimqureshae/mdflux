@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .layout import bundled_python_path
+from .layout import FROZEN_SIDECAR_NAME, bundled_python_path
 from .models import CONVERSION_FIXTURES, FULL_IMPORT_MODULES, CheckResult
 from .paths import app_data_root
 
@@ -23,9 +23,11 @@ def _run_python(
     *,
     cwd: Path | None = None,
     timeout: float = 120.0,
+    frozen_arg: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    args = [frozen_arg] if frozen_arg and python.name == FROZEN_SIDECAR_NAME else ["-I", "-c", code]
     return subprocess.run(
-        [str(python), "-I", "-c", code],
+        [str(python), *args],
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
@@ -51,6 +53,7 @@ def verify_bundled_python_version(
     proc = _run_python(
         python,
         "import platform; print(platform.python_version())",
+        frozen_arg="--version",
     )
     if proc.returncode != 0:
         return CheckResult(
@@ -84,7 +87,7 @@ def verify_full_imports(root: Path, *, platform: str) -> CheckResult:
         + "[importlib.import_module(m) for m in mods]; "
         + "print('imports OK')"
     )
-    proc = _run_python(python, code, timeout=180.0)
+    proc = _run_python(python, code, timeout=180.0, frozen_arg="--check-imports")
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or "Import failed"
         return CheckResult("full-runtime-imports", False, detail)
@@ -340,7 +343,8 @@ image.save(root / "ocr-smoke.png")
 image.save(root / "ocr-smoke-scanned.pdf", "PDF", resolution=150.0)
 print("fixtures OK")
 """
-        generated = _run_python(python, fixture_code, timeout=60.0)
+        fixture_python = Path(sys.executable) if python.name == FROZEN_SIDECAR_NAME else python
+        generated = _run_python(fixture_python, fixture_code, timeout=60.0)
         if generated.returncode != 0:
             detail = generated.stderr.strip() or generated.stdout.strip()
             return [CheckResult("ocr-fixtures", False, detail or "Fixture generation failed")]

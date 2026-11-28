@@ -15,6 +15,38 @@ function Remove-SafeStageDirectory {
     if (Test-Path -LiteralPath $safeStage) { Remove-Item -LiteralPath $safeStage -Recurse -Force }
 }
 
+function Copy-WindowsPortablePayload {
+    param([string]$RepositoryRoot, [string]$Executable, [string]$SidecarDirectory, [string]$Stage)
+
+    $stagedSidecar = Join-Path $Stage "resources\sidecar"
+    New-Item -ItemType Directory -Force -Path $stagedSidecar | Out-Null
+    Copy-Item -LiteralPath $Executable -Destination (Join-Path $Stage "MDFlux.exe")
+
+    $sidecarFiles = @(
+        "main.py", "worker.py", "capabilities.py", "health.py", "errors.py",
+        "preflight.py", "cleanup.py", "provider.py",
+        "ocr.py", "ocr_worker.py", "audio.py", "audio_worker.py",
+        "requirements.lock", "requirements-full.lock", "requirements-ocr.lock", "requirements-audio.lock"
+    )
+    foreach ($file in $sidecarFiles) {
+        Copy-Item -LiteralPath (Join-Path $SidecarDirectory $file) -Destination $stagedSidecar
+    }
+    foreach ($file in @("LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.md")) {
+        Copy-Item -LiteralPath (Join-Path $RepositoryRoot $file) -Destination $Stage
+    }
+}
+
+function Write-WindowsPortableSizes {
+    param([string]$Stage)
+
+    foreach ($relativePath in @("MDFlux.exe", "resources/sidecar", "resources/runtime")) {
+        $path = Join-Path $Stage $relativePath
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $bytes = (Get-ChildItem -LiteralPath $path -File -Force -Recurse | Measure-Object -Property Length -Sum).Sum
+        Write-Host ("{0}: {1:N0} bytes before compression" -f $relativePath, $bytes)
+    }
+}
+
 function Get-MDFluxBuildMetadata {
     param([Parameter(Mandatory = $true)][string]$RepositoryRoot, [Parameter(Mandatory = $true)][string]$TauriDirectory, [Parameter(Mandatory = $true)][string]$FullLock)
     if (-not (Test-Path -LiteralPath $FullLock)) { throw "Canonical dependency lock is missing: $FullLock" }
@@ -56,8 +88,9 @@ function Test-WindowsPortableArchive {
         if ($Edition -eq "lite") {
             if (Test-Path -LiteralPath $runtime) { throw "Lite archive unexpectedly contains resources\\runtime" }
         } else {
-            $python = Join-Path $runtime "python.exe"
-            if (-not (Test-Path -LiteralPath $python)) { throw "Full archive is missing resources\\runtime\\python.exe" }
+            $python = Join-Path $runtime "mdflux-sidecar.exe"
+            if (-not (Test-Path -LiteralPath $python)) { $python = Join-Path $runtime "python.exe" }
+            if (-not (Test-Path -LiteralPath $python)) { throw "Full archive is missing its bundled sidecar runtime." }
             Invoke-PackagedSidecarHealth -Python $python -SidecarDirectory (Join-Path $resources "sidecar")
         }
     } finally {

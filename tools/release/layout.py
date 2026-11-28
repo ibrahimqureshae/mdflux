@@ -4,6 +4,8 @@ from pathlib import Path
 
 from .models import CheckResult, EDITIONS, PLATFORMS
 
+FROZEN_SIDECAR_NAME = "mdflux-sidecar.exe"
+
 
 def executable_name(platform: str) -> str:
     if platform == "windows-x64":
@@ -14,10 +16,12 @@ def executable_name(platform: str) -> str:
 
 
 def bundled_python_path(root: Path, platform: str) -> Path:
+    runtime = root / "resources" / "runtime"
     if platform == "windows-x64":
-        return root / "resources" / "runtime" / "python.exe"
+        sidecar = runtime / FROZEN_SIDECAR_NAME
+        return sidecar if sidecar.is_file() else runtime / "python.exe"
     if platform == "linux-x64-glibc":
-        return root / "resources" / "runtime" / "bin" / "python3"
+        return runtime / "bin" / "python3"
     raise ValueError(f"Unsupported platform: {platform}")
 
 
