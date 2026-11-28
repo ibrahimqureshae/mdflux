@@ -11,6 +11,8 @@ use tauri::{AppHandle, Emitter};
 use crate::ipc::{DownloadDetail, ProgressPayload};
 use crate::platform::{self, PlatformSpec};
 
+pub(super) const FROZEN_SIDECAR_NAME: &str = "mdflux-sidecar.exe";
+
 fn cached_uv_path(bin_dir: &Path, spec: &PlatformSpec) -> PathBuf {
     bin_dir
         .join(format!("uv-{}", platform::UV_VERSION))
@@ -383,10 +385,14 @@ pub fn install_engine_packages(uv: &Path, python: &Path, lock_path: &Path) -> Re
 
 pub fn smoke_test_python(python: &Path) -> Result<String, String> {
     let mut cmd = std::process::Command::new(python);
-    cmd.args([
-        "-c",
-        "import markitdown; import sys; print(sys.version.split()[0])",
-    ]);
+    if python.file_name().and_then(|name| name.to_str()) == Some(FROZEN_SIDECAR_NAME) {
+        cmd.arg("--version");
+    } else {
+        cmd.args([
+            "-c",
+            "import markitdown; import sys; print(sys.version.split()[0])",
+        ]);
+    }
     crate::hide_console(&mut cmd);
     let output = cmd.output().map_err(|e| {
         format!(

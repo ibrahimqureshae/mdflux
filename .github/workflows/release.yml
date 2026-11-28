@@ -246,22 +246,26 @@ jobs:
           "value=$version" >> $env:GITHUB_OUTPUT
           git rev-parse HEAD > dist/source-commit.txt
           uv python install 3.12
-          pwsh -File scripts/make-portable-full.ps1
-      - name: Verify Windows Full archive
+          pwsh -File scripts/make-portable-full.ps1 -Installer -VerifyArchive
+      - name: Install and verify Windows Full
         shell: pwsh
         run: |
-          $archive = "dist/MDFlux_${{ steps.version.outputs.value }}_windows_x64_full.zip"
-          if (-not (Test-Path -LiteralPath $archive)) { throw "Expected archive not found: $archive" }
-          $output = python -m tools.release --archive "$archive" --platform windows-x64 --edition full --app-smoke --json-out dist/verification-windows-x64-full.json 2>&1
-          $status = $LASTEXITCODE
-          $output | Tee-Object -FilePath dist/verification-windows-x64-full.txt
-          if ($status -ne 0) { exit $status }
+          $setup = Resolve-Path "dist/MDFlux_${{ steps.version.outputs.value }}_windows_x64_full-setup.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP "mdflux-full-install"
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          $process = Start-Process -FilePath $setup.Path -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)." }
+          Write-Host "Windows Full installation took $($watch.Elapsed.TotalSeconds) seconds."
+          $workDir = Join-Path $env:RUNNER_TEMP "mdflux-full-installed-smoke"
+          python tools/release/check_packaged_app.py --executable "$installDir/app.exe" --work-dir "$workDir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() }}
         with:
           name: windows-x64-full
           path: |
             dist/MDFlux_*_windows_x64_full.zip
+            dist/MDFlux_*_windows_x64_full-setup.exe
             dist/source-commit.txt
             dist/verification-windows-x64-full.json
             dist/verification-windows-x64-full.txt
@@ -372,7 +376,7 @@ jobs:
           if-no-files-found: warn
 
   aggregate:
-    name: Release / Aggregate four artifacts
+    name: Release / Aggregate release artifacts
     needs: [validate-tag, build-windows-lite, build-windows-full, build-linux-lite, build-linux-full]
     runs-on: ubuntu-22.04
     outputs:
@@ -383,7 +387,7 @@ jobs:
           ref: "${{ needs.validate-tag.outputs.commit }}"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { path: release-assets, pattern: "*", merge-multiple: true }
-      - name: Assert tag, commit, reports, and exactly four archives
+      - name: Assert tag, commit, reports, archives, and installer
         env:
           EXPECTED_COMMIT: ${{ needs.validate-tag.outputs.commit }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
@@ -394,7 +398,9 @@ jobs:
           root = Path('release-assets')
           app_version = json.load(open('app/src-tauri/tauri.conf.json'))['version']
           expected = {f'MDFlux_{app_version}_windows_x64_lite.zip', f'MDFlux_{app_version}_windows_x64_full.zip', f'MDFlux_{app_version}_linux_x64_glibc_lite.tar.gz', f'MDFlux_{app_version}_linux_x64_glibc_full.tar.gz'}
-          archives = {p.name for p in root.glob('MDFlux_*')}
+          installers = {p.name for p in root.glob('MDFlux_*.exe')}
+          if installers != {f'MDFlux_{app_version}_windows_x64_full-setup.exe'}: raise SystemExit(f'installer set mismatch: {installers}')
+          archives = {p.name for p in root.glob('MDFlux_*')} - installers
           if archives != expected: raise SystemExit(f'archive set mismatch: {archives}')
           commits = {p.read_text().strip() for p in root.glob('source-commit.txt')}
           if commits != {os.environ['EXPECTED_COMMIT']}: raise SystemExit(f'commit mismatch: {commits}')
@@ -414,9 +420,11 @@ jobs:
           from datetime import datetime, timezone
           from pathlib import Path
           root = Path('release-assets')
-          archives = sorted(p.name for p in root.glob('MDFlux_*'))
+          installers = sorted(p.name for p in root.glob('MDFlux_*.exe'))
+          archives = sorted({p.name for p in root.glob('MDFlux_*')} - set(installers))
           app_version = json.load(open('app/src-tauri/tauri.conf.json'))['version']
           manifest = {'schema': 1, 'kind': 'release', 'app_version': app_version, 'commit': os.environ['EXPECTED_COMMIT'], 'tag': os.environ['RELEASE_TAG'], 'built_at_utc': datetime.now(timezone.utc).replace(microsecond=0).isoformat(), 'archives': archives, 'platforms': ['windows-x64', 'linux-x64-glibc'], 'editions': ['lite', 'full']}
+          manifest['installers'] = installers
           (root / 'manifest' / 'release-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
           PY
           cp release-assets/MDFlux_* release-assets/manifest/
@@ -469,6 +477,8 @@ jobs:
           m = json.load(open('release-assets/release-manifest.json', encoding='utf-8'))
           if m.get('commit') != os.environ['EXPECTED_COMMIT'] or m.get('tag') != os.environ['RELEASE_TAG']: raise SystemExit('manifest does not match protected tag and checkout')
           if len(m.get('archives', [])) != 4: raise SystemExit('release manifest must contain exactly four archives')
+          installer = f"MDFlux_{m['app_version']}_windows_x64_full-setup.exe"
+          if m.get('installers') != [installer] or not os.path.isfile('release-assets/' + installer): raise SystemExit('release manifest must include the Windows Full installer')
           PY
       - name: Create draft GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65

@@ -94,11 +94,14 @@ pub fn app_data_dir(app: &AppHandle) -> PathBuf {
 }
 
 pub fn bundled_python_path(ctx: &RuntimeContext) -> Option<PathBuf> {
-    let python = ctx
-        .resource_root
-        .join("resources")
-        .join("runtime")
-        .join(ctx.platform.bundled_python_bin);
+    let runtime = ctx.resource_root.join("resources").join("runtime");
+    if ctx.platform.id == platform::PlatformId::WindowsX64 {
+        let sidecar = runtime.join(provision::FROZEN_SIDECAR_NAME);
+        if sidecar.is_file() {
+            return Some(sidecar);
+        }
+    }
+    let python = runtime.join(ctx.platform.bundled_python_bin);
     python.is_file().then_some(python)
 }
 

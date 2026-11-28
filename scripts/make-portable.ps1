@@ -8,7 +8,7 @@ $tauriDir = Join-Path $root "app\src-tauri"
 $sidecarDir = Join-Path $tauriDir "resources\sidecar"
 $releaseDir = Join-Path $tauriDir "target\release"
 $dist = Join-Path $root "dist"
-$fullLock = Join-Path $tauriDir "resources\sidecar\requirements-full.lock"
+$fullLock = Join-Path $sidecarDir "requirements-full.lock"
 
 if (-not $NoBuild) {
     Push-Location (Join-Path $root "app")
@@ -16,9 +16,7 @@ if (-not $NoBuild) {
 }
 
 $exe = Join-Path $releaseDir "app.exe"
-$resources = Join-Path $releaseDir "resources"
 if (-not (Test-Path -LiteralPath $exe)) { throw "Release build not found at $exe. Run without -NoBuild first." }
-if (-not (Test-Path -LiteralPath $resources)) { throw "Release resources not found at $resources." }
 $metadata = Get-MDFluxBuildMetadata -RepositoryRoot $root -TauriDirectory $tauriDir -FullLock $fullLock
 
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -27,17 +25,9 @@ $zip = Join-Path $dist "MDFlux_$($metadata.Version)_windows_x64_lite.zip"
 Remove-SafeStageDirectory -DistDirectory $dist -StageDirectory $stage
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 try {
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage "MDFlux.exe")
-    Copy-Item -LiteralPath $resources -Destination $stage -Recurse
-    $stagedSidecar = Join-Path $stage "resources\sidecar"
-    if (Test-Path -LiteralPath $stagedSidecar) {
-        Remove-Item -LiteralPath $stagedSidecar -Recurse -Force
-    }
-    Copy-Item -LiteralPath $sidecarDir -Destination (Join-Path $stage "resources") -Recurse
-    $runtime = Join-Path $stage "resources\runtime"
-    if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
+    Copy-WindowsPortablePayload -RepositoryRoot $root -Executable $exe -SidecarDirectory $sidecarDir -Stage $stage
     Write-EditionManifest -ResourcesDirectory (Join-Path $stage "resources") -Edition "lite" -Metadata $metadata -PythonVersion $null
+    Write-WindowsPortableSizes -Stage $stage
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
     Test-WindowsPortableArchive -Zip $zip -DistDirectory $dist -Edition "lite"
 } finally {

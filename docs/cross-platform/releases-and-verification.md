@@ -15,6 +15,23 @@ After cross-platform integration, published archives use these deterministic nam
 > **Legacy v0.2.0 Windows build:** `MDFlux_<version>_portable.zip` (Lite-style provisioning,
 > pre-frozen naming). Treat it as a Windows Lite-class build.
 
+Windows Full also ships as `MDFlux_<version>_windows_x64_full-setup.exe`. Run the
+installer for a per-user installation. The ZIP is the portable download. Both
+contain the same application and Full runtime. The installer downloads WebView2
+if it is missing.
+
+Windows Full packages the Python sidecar with PyInstaller in onedir mode.
+The sidecar executable and its `_internal/` directory ship together in both
+formats. Building requires the Visual Studio x64 C++ tools and Redistributable
+files.
+
+To build both Windows Full formats locally and verify the ZIP, run
+`pwsh -File scripts/make-portable-full.ps1 -Installer -VerifyArchive`. The release workflows
+check the portable ZIP, install the setup executable on the Windows runner, and
+check first launch, restart, and resource resolution in the installed payload.
+The installer is included in the release checksums, provenance, and the
+`installers` field in the release manifest.
+
 ## Archive layout (frozen)
 
 **Windows**
@@ -25,7 +42,8 @@ resources/
   edition.json
   sidecar/
   runtime/                 # Full only
-    python.exe
+    mdflux-sidecar.exe
+    _internal/
 ```
 
 **Linux**
@@ -38,6 +56,11 @@ resources/
   runtime/                 # Full only
     bin/python3
 ```
+
+Windows Full archives from earlier releases use `runtime/python.exe`.
+The archive verifier supports both layouts. When verifying a PyInstaller
+archive directly, run `tools.release` from a Python environment with Pillow
+so it can prepare the OCR samples.
 
 ## Download checksums
 
