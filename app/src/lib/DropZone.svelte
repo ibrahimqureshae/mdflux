@@ -21,25 +21,37 @@
   } = $props();
 
   type LocalState = 'idle' | 'drag-hover';
+  type HoverFile = { label: string; known: boolean; supported: boolean };
+
   let localState = $state<LocalState>('idle');
   let dropState = $derived(error ? 'error' : localState);
-  let hoverLabels = $state<string[]>([]);
+  let hoverFiles = $state<HoverFile[]>([]);
   const hoverTitle = $derived(
-    hoverLabels.length === 0
+    hoverFiles.length === 0
       ? 'Drop files or a folder'
-      : hoverLabels.length === 1
-        ? `Drop ${hoverLabels[0]}`
-        : `Drop ${hoverLabels.length} files · ${hoverLabels.join(' · ')}`,
+      : hoverFiles.length === 1
+        ? `Drop ${hoverFiles[0].label}`
+        : `Drop ${hoverFiles.length} files · ${hoverFiles.map((file) => file.label).join(' · ')}`,
   );
+  const hoverSupport = $derived.by(() => {
+    if (hoverFiles.length === 0) return null;
+    const unsupported = hoverFiles.filter((file) => file.known && !file.supported);
+    if (unsupported.length > 0) {
+      return `${unsupported.map((file) => file.label).join(', ')} not supported`;
+    }
+    return hoverFiles.some((file) => !file.known) ? 'Unknown type' : 'Supported';
+  });
 
-  function labelsFromPaths(paths: string[]): string[] {
+  function filesFromPaths(paths: string[]): HoverFile[] {
     const seen = new Set<string>();
-    const out: string[] = [];
+    const out: HoverFile[] = [];
     for (const p of paths) {
-      const label = formatLabel(extFromPath(p));
-      if (seen.has(label)) continue;
-      seen.add(label);
-      out.push(label);
+      const ext = extFromPath(p);
+      const label = formatLabel(ext);
+      const key = ext || label;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ label, known: ext !== '', supported: SUPPORTED_EXTS.includes(ext) });
     }
     return out;
   }
@@ -58,19 +70,19 @@
 
     listen<{ paths?: string[] }>('tauri://drag-drop', (e) => {
       localState = 'idle';
-      hoverLabels = [];
+      hoverFiles = [];
       const paths = pathsFromPayload(e.payload);
       if (paths.length) onAdd(paths);
     }).then(fn => { if (dead) fn(); else unlistenDrop = fn; });
 
     listen<unknown>('tauri://drag-enter', (e) => {
       localState = 'drag-hover';
-      hoverLabels = labelsFromPaths(pathsFromPayload(e.payload));
+      hoverFiles = filesFromPaths(pathsFromPayload(e.payload));
     }).then(fn => { if (dead) fn(); else unlistenEnter = fn; });
 
     listen('tauri://drag-leave', () => {
       if (localState === 'drag-hover') localState = 'idle';
-      hoverLabels = [];
+      hoverFiles = [];
     }).then(fn => { if (dead) fn(); else unlistenLeave = fn; });
 
     return () => {
@@ -129,7 +141,17 @@
       </div>
       <p class="label">{dropState === 'drag-hover' ? hoverTitle : 'Drop files or a folder'}</p>
       <p class="hint">or <span class="link">browse to choose</span></p>
-      <p class="formats">PDF · DOCX · PPTX · XLSX · EPUB · HTML · CSV · JSON · XML · TXT · MD · images · audio</p>
+      {#if dropState === 'drag-hover' && hoverSupport}
+        <p
+          class="support"
+          class:unsupported={hoverSupport !== 'Supported' && hoverSupport !== 'Unknown type'}
+          aria-live="polite"
+        >
+          {hoverSupport}
+        </p>
+      {:else}
+        <p class="formats">PDF · DOCX · PPTX · XLSX · EPUB · HTML · CSV · JSON · XML · TXT · MD · images · audio</p>
+      {/if}
     </div>
   {/if}
 </div>
@@ -239,4 +261,13 @@
     font-family: var(--font-mono);
     letter-spacing: 0.02em;
   }
+  .support {
+    margin-top: var(--sp-2);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+  .support.unsupported { color: var(--red); }
 </style>
